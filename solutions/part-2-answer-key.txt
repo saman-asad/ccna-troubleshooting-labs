@@ -1,0 +1,469 @@
+CCNA TROUBLESHOOTING LABS, PART 2 - ANSWER KEY (LABS 11 TO 20)
+==============================================================
+SPOILERS BELOW. Try each lab first, then check here.
+
+How to use this file
+- Every fault has: what you see, how to find it, why it breaks, and the fix.
+- Start every CLI fix with:  enable  ->  configure terminal
+- After opening a lab, wait about a minute so STP, OSPF, HSRP and DHCP settle.
+- After a DHCP related fix, run "ipconfig /renew" on the PCs.
+- An err-disabled port stays down until you enter "shutdown" and then "no shutdown".
+- The order below is a good repair order. Some symptoms only show up after an earlier fault is fixed.
+
+
+================================================================
+LAB 11 - GROWING OFFICE (4 faults)
+================================================================
+R1 is the gateway for all VLANs: 10 STAFF 172.16.10.0/24, 20 SALES 172.16.20.0/24, 30 SERVERS 172.16.30.0/24,
+99 MGMT 172.16.99.0/24 (SW1 .11, SW2 .12, SW3 .13).
+
+FAULT 1: The link SW1-SW2 never becomes a trunk
+  Symptom : PC1 and PC2 are cut off completely.
+  Find it : SW1# show interfaces trunk   -> F0/23 is missing
+            show interfaces f0/23 switchport on SW1 and g0/1 on SW2 -> both "dynamic auto"
+  Why     : dynamic auto only waits for the other side. Auto + auto = access link.
+  Fix     : SW1
+              interface fastEthernet 0/23
+               switchport mode trunk
+            (Good practice: set SW2 G0/1 to trunk as well.)
+
+FAULT 2: VLAN 20 does not exist on SW1
+  Symptom : SALES (PC2, PC4) cannot reach the gateway, although both access switches are fine.
+  Find it : SW1# show vlan brief   -> no VLAN 20.  show interfaces trunk -> 20 is not in "allowed and active".
+  Why     : A switch only forwards a VLAN over its trunks if the VLAN exists in its own database.
+  Fix     : SW1
+              vlan 20
+               name SALES
+
+FAULT 3: Wrong subnet mask on the server gateway
+  Symptom : Nobody outside VLAN 30 can reach SRV1 (172.16.30.200).
+  Find it : R1# show ip route connected   -> 172.16.30.0/25
+  Why     : /25 ends at .127, so R1 has no route to .200.
+  Fix     : R1
+              interface gigabitEthernet 0/0.30
+               ip address 172.16.30.1 255.255.255.0
+
+FAULT 4: SW3 has the wrong default gateway
+  Symptom : PC1 can ping SW1 and SW2 but not SW3 (172.16.99.13). User traffic through SW3 is fine.
+  Find it : SW3# show running-config   -> ip default-gateway 172.16.99.254
+  Why     : A Layer 2 switch needs a gateway only for its own management traffic.
+  Fix     : SW3
+              ip default-gateway 172.16.99.1
+
+
+================================================================
+LAB 12 - CROWDED OFFICE (4 faults)
+================================================================
+STAFF is VLAN 10 (192.168.110.0/24), SALES is VLAN 20 (192.168.120.0/24). SW4 serves STAFF, SW5 serves SALES.
+
+FAULT 1: BPDU guard on the port of a desk switch
+  Symptom : PC5 and PC6 are offline.
+  Find it : SW3# show interfaces status   -> Fa0/20 err-disabled.  show running-config -> bpduguard enable
+  Why     : SW4 is a switch, so it sends BPDUs. BPDU guard shuts the port when it receives one.
+  Fix     : SW3
+              interface fastEthernet 0/20
+               spanning-tree bpduguard disable
+               shutdown
+               no shutdown
+
+FAULT 2: The DHCP pool of SALES has no free addresses
+  Symptom : No SALES PC gets an address.
+  Find it : R1# show running-config   -> pool SALES has mask 255.255.255.248, and .1 to .10 are excluded
+  Why     : /29 only offers .1 to .6, and all of them are excluded.
+  Fix     : R1
+              ip dhcp pool SALES
+               network 192.168.120.0 255.255.255.0
+
+FAULT 3: Port security allows one device behind a desk switch
+  Symptom : PC7 and PC8 are offline.
+  Find it : SW2# show port-security   -> Fa0/20 maximum 1, violation count 1.  The port is err-disabled.
+  Fix     : SW2 (keep port security on)
+              interface fastEthernet 0/20
+               switchport port-security maximum 5
+               shutdown
+               no shutdown
+            (4 devices plus the MAC address of the desk switch itself.)
+
+FAULT 4: The wrong switch is the spanning tree root
+  Symptom : Everything works, but SW3 is root instead of SW1.
+  Find it : SW1# show spanning-tree vlan 10   -> root priority 4106 is not this bridge
+  Why     : The lowest priority wins. SW3 has 4096, SW1 has 24576.
+  Fix     : SW3
+              spanning-tree vlan 10,20 priority 32768
+
+
+================================================================
+LAB 13 - HEAD OFFICE AND BRANCHES (4 faults)
+================================================================
+LANs: HQ 10.1.0.0/24, BR1 10.1.1.0/24, BR2 10.1.2.0/24, BR3 10.1.3.0/24. PCs are .10 and .200.
+
+FAULT 1: Speed mismatch between HQ and BR2
+  Symptom : The link HQ-BR2 is down although nobody shut it down.
+  Find it : show ip interface brief   -> HQ G0/2 and BR2 G0/1 are "up / down" or "down / down"
+            show running-config        -> HQ has speed 100, BR2 has speed 10
+  Fix     : HQ                                     BR2
+              interface gigabitEthernet 0/2          interface gigabitEthernet 0/1
+               duplex auto                            duplex auto
+               speed auto                             speed auto
+
+FAULT 2: The primary and backup default routes of BR1 are swapped
+  Symptom : While fault 1 exists BR1 cannot reach HQ at all. After fault 1 is fixed it works, but through BR2.
+  Find it : BR1# show ip route static   -> S* 0.0.0.0/0 via 10.255.12.2 (BR2).  tracert from PC3 shows the detour.
+  Why     : The route to HQ has administrative distance 200, the route to BR2 has 1. The lower distance wins.
+  Fix     : BR1
+              no ip route 0.0.0.0 0.0.0.0 10.255.12.2
+              no ip route 0.0.0.0 0.0.0.0 10.255.1.1
+              ip route 0.0.0.0 0.0.0.0 10.255.1.1
+              ip route 0.0.0.0 0.0.0.0 10.255.12.2 200
+
+FAULT 3: The default route of BR3 uses an unused interface
+  Symptom : BR3 cannot reach any other site.
+  Find it : BR3# show ip route   -> no default route. show running-config -> it points to GigabitEthernet0/2, which is down.
+  Why     : A static route through an interface that is down is not installed.
+  Fix     : BR3
+              no ip route 0.0.0.0 0.0.0.0 GigabitEthernet0/2
+              ip route 0.0.0.0 0.0.0.0 10.255.3.1
+
+FAULT 4: An old Null0 route on HQ
+  Symptom : PC7 (10.1.3.10) works, PC8 (10.1.3.200) is unreachable from all other sites.
+  Find it : HQ# show ip route   -> 10.1.3.128/25 is directly connected, Null0
+  Why     : Longest match. /25 is more specific than 10.1.3.0/24, so .128 to .255 is thrown away.
+  Fix     : HQ
+              no ip route 10.1.3.128 255.255.255.128 Null0
+
+
+================================================================
+LAB 14 - TWO BUILDING CAMPUS (4 faults)
+================================================================
+VLANs 10 and 20 live on MLS1, 30 and 40 on MLS2. Servers are 10.4.100.10 and .20 behind R2.
+
+FAULT 1: OSPF priority 0 on both ends of R1-MLS1
+  Symptom : Building A has no routes. The neighbor stays in 2WAY/DROTHER.
+  Find it : R1# show ip ospf neighbor   -> MLS1 is 2WAY/DROTHER, no DR
+            show running-config on both -> ip ospf priority 0
+  Why     : Priority 0 means "never become DR". On an Ethernet link someone must be DR, or no routes are exchanged.
+  Fix     : R1                                     MLS1
+              interface gigabitEthernet 0/0          interface fastEthernet 0/24
+               ip ospf priority 1                     ip ospf priority 1
+            Then reset the link so a DR is elected: "shutdown" and "no shutdown" on R1 G0/0.
+
+FAULT 2: R1 and R2 have the same router ID
+  Symptom : No routes to the servers. The neighbor R1-R2 is stuck in EXSTART or missing.
+  Find it : show ip protocols on R1 and R2   -> both 1.1.1.1
+  Fix     : R2
+              router ospf 1
+               router-id 2.2.2.2
+            Then in privileged mode:  clear ip ospf process   (answer yes)
+
+FAULT 3: An old static route on R1 overrides OSPF
+  Symptom : FINANCE (VLAN 30) cannot be reached from anywhere outside its building.
+  Find it : R1# show ip route   -> S 10.4.30.0/24 via 10.4.1.2 (MLS1, the wrong building)
+  Why     : Static routes have distance 1, OSPF has 110. The packets loop between R1 and MLS1.
+  Fix     : R1
+              no ip route 10.4.30.0 255.255.255.0 10.4.1.2
+
+FAULT 4: VLAN 40 is not advertised by MLS2
+  Symptom : SUPPORT (PC4) only reaches PC3.
+  Find it : MLS2# show ip protocols   -> 10.4.40.0 is missing under "Routing for Networks"
+  Fix     : MLS2
+              router ospf 1
+               network 10.4.40.0 0.0.0.255 area 0
+
+
+================================================================
+LAB 15 - REDUNDANT CORE (5 faults)
+================================================================
+Gateways (HSRP): STAFF 10.5.10.1, SALES 10.5.20.1. DHCP server is R1 (10.5.255.1). SRV1 is 10.5.100.10.
+
+FAULT 1: Different HSRP group numbers for VLAN 10
+  Symptom : Two active gateways for STAFF, so the server comes and goes.
+  Find it : show standby brief on both   -> DSW1 Vl10 group 10 Active, DSW2 Vl10 group 110 Active
+  Why     : Routers only talk to each other inside the same group. Different group = both think they are alone.
+  Fix     : DSW2
+              interface vlan 10
+               no standby 110
+               standby 10 ip 10.5.10.1
+               standby 10 priority 90
+               standby 10 preempt
+
+FAULT 2: Typo in the DHCP pool SALES
+  Symptom : SALES gets no address.
+  Find it : R1# show running-config   -> pool SALES has network 10.5.120.0
+  Why     : The server picks the pool by the relay address (10.5.20.x). No pool matches that subnet.
+  Fix     : R1
+              ip dhcp pool SALES
+               network 10.5.20.0 255.255.255.0
+
+FAULT 3: DSW2 has no default route
+  Symptom : SALES has addresses now but cannot reach SRV1. STAFF can.
+  Find it : DSW2# show ip route   -> gateway of last resort is not set
+  Why     : DSW2 is the active gateway for SALES, so it needs its own way out.
+  Fix     : DSW2
+              ip route 0.0.0.0 0.0.0.0 10.5.2.1
+
+FAULT 4: The port of PC5 is a trunk
+  Symptom : PC5 is offline.
+  Find it : ASW3# show interfaces trunk   -> Fa0/1 is trunking
+  Why     : PCs send untagged frames. On a trunk they land in the native VLAN 1, not in VLAN 10.
+  Fix     : ASW3
+              interface fastEthernet 0/1
+               switchport mode access
+
+FAULT 5: VLAN 10 is missing on ASW2
+  Symptom : PC3 is offline.
+  Find it : ASW2# show vlan brief   -> no VLAN 10, and Fa0/1 is not listed anywhere
+  Why     : A port in a VLAN that does not exist is inactive.
+  Fix     : ASW2
+              vlan 10
+               name STAFF
+
+
+================================================================
+LAB 16 - WEB COMPANY (5 faults)
+================================================================
+STAFF 192.168.10.0/24, SALES 192.168.20.0/24, WWW 172.16.6.10 (public 203.0.113.5), WEB 198.51.100.10.
+
+FAULT 1: EDGE has no route back to SALES
+  Symptom : PC3 and PC4 cannot even ping WWW (172.16.6.10).
+  Find it : EDGE# show ip route   -> 192.168.20.0/24 is missing
+  Fix     : EDGE
+              ip route 192.168.20.0 255.255.255.0 10.6.0.2
+
+FAULT 2: NAT without overload
+  Symptom : The first PC gets internet, everybody else has to wait.
+  Find it : EDGE# show ip nat translations   -> one PC holds 203.0.113.10
+            show running-config -> pool PUBLIC has one address and the NAT rule has no "overload"
+  Why     : Without overload every inside host needs its own public address.
+  Fix     : EDGE, first in privileged mode:  clear ip nat translation *
+              no ip nat inside source list 1 pool PUBLIC
+              ip nat inside source list 1 pool PUBLIC overload
+
+FAULT 3: The wildcard mask in the NAT list is too small
+  Symptom : PC1 (.10) has internet, PC2 (.100) does not.
+  Find it : EDGE# show access-lists   -> 192.168.10.0 0.0.0.15 covers only .0 to .15
+  Fix     : EDGE
+              no access-list 1
+              access-list 1 permit 192.168.10.0 0.0.0.255
+              access-list 1 permit 192.168.20.0 0.0.0.255
+
+FAULT 4: The port forward points to the wrong port
+  Symptom : The website does not open from REMOTE.
+  Find it : EDGE# show ip nat translations   -> 172.16.6.10:8080 <-> 203.0.113.5:80. WWW listens on port 80.
+  Fix     : EDGE
+              no ip nat inside source static tcp 172.16.6.10 8080 203.0.113.5 80
+              ip nat inside source static tcp 172.16.6.10 80 203.0.113.5 80
+
+FAULT 5: The outside access list uses the private address
+  Symptom : After fault 4 is fixed the website still does not open.
+  Find it : EDGE# show access-lists OUTSIDE_IN   -> permit tcp any host 172.16.6.10 eq www
+  Why     : An inbound ACL on the outside port is checked BEFORE NAT. The packet still has the public address.
+  Fix     : EDGE
+              ip access-list extended OUTSIDE_IN
+               no 20
+               20 permit tcp any host 203.0.113.5 eq 80
+
+
+================================================================
+LAB 17 - RING NETWORK (4 faults)
+================================================================
+LANs 10.7.1.0/24 to 10.7.4.0/24. Ring links 10.7.12.0, 10.7.23.0, 10.7.34.0, 10.7.41.0, all /30.
+
+FAULT 1: The access list on R2 blocks OSPF
+  Symptom : R1 and R2 are not FULL neighbors, although ping between them works.
+  Find it : R1# show ip ospf neighbor   -> R2 is stuck in INIT or missing
+            R2# show access-lists       -> WAN_IN permits icmp, tcp and udp only
+  Why     : OSPF is its own IP protocol (89). It is not TCP or UDP, so the implicit deny drops it.
+  Fix     : R2
+              ip access-list extended WAN_IN
+               permit ospf any any
+
+FAULT 2: Subnet mask mismatch between R4 and R1
+  Symptom : R4 and R1 are not neighbors.
+  Find it : show ip ospf interface g0/2 on both   -> R4 has /29, R1 has /30
+  Why     : On Ethernet both sides must agree on the mask before they become neighbors.
+  Fix     : R4
+              interface gigabitEthernet 0/2
+               ip address 10.7.41.1 255.255.255.252
+
+FAULT 3: The LAN of R3 is in a different OSPF process
+  Symptom : Nobody has a route to 10.7.3.0/24.
+  Find it : R3# show ip protocols   -> ospf 1 has the ring links, ospf 2 has the LAN
+  Why     : Two processes on one router do not share routes.
+  Fix     : R3
+              no router ospf 2
+              router ospf 1
+               network 10.7.3.0 0.0.0.255 area 0
+
+FAULT 4: A huge OSPF cost on R3 toward R2
+  Symptom : Everything works, but R3 reaches site 2 through R4 and R1.
+  Find it : R3# show ip route 10.7.2.0   -> next hop 10.7.34.2.   show ip ospf interface g0/2 -> cost 5000
+  Fix     : R3
+              interface gigabitEthernet 0/2
+               no ip ospf cost
+
+
+================================================================
+LAB 18 - LOCKED MANAGEMENT (5 faults)
+================================================================
+Management VLAN 99: ADMIN 10.8.99.10, MLS1 .1, ASW1 .11, ASW2 .12. R1 10.8.0.1, R2 10.8.1.2, SRV1 10.8.100.10.
+Test from ADMIN with:  ssh -l admin <address>
+
+FAULT 1: R1 only accepts Telnet
+  Find it : R1# show running-config   -> line vty 0 4 has "transport input telnet"
+  Fix     : R1
+              line vty 0 4
+               transport input ssh
+
+FAULT 2: Typo in the VTY access list of R2
+  Find it : R2# show access-lists   -> 10.8.9.0 instead of 10.8.99.0
+  Fix     : R2
+              no access-list 10
+              access-list 10 permit 10.8.99.0 0.0.0.255
+
+FAULT 3: ASW1 has no RSA key
+  Find it : ASW1# show ip ssh   -> SSH is disabled
+  Why     : SSH needs a hostname, a domain name and an RSA key. Version 2 needs at least 768 bits.
+  Fix     : ASW1
+              ip domain-name lab.local
+              crypto key generate rsa        (answer 1024)
+              ip ssh version 2
+
+FAULT 4: The STAFF access list is applied in the wrong direction
+  Symptom : PC1 and PC3 can ping SRV1, which the policy forbids.
+  Find it : MLS1# show running-config   -> interface Vlan10 has "ip access-group USERS10 out"
+  Why     : Traffic FROM the users enters the switch on the SVI, so it is "in". "out" is traffic toward the users.
+  Fix     : MLS1
+              interface vlan 10
+               no ip access-group USERS10 out
+               ip access-group USERS10 in
+
+FAULT 5: Wrong wildcard mask in the SALES access list
+  Symptom : PC2 cannot open the web page.
+  Find it : MLS1# show access-lists USERS20   -> the permit line matches only the address 10.8.20.0
+  Fix     : MLS1
+              ip access-list extended USERS20
+               no 10
+               10 permit tcp 10.8.20.0 0.0.0.255 host 10.8.100.10 eq 80
+
+
+================================================================
+LAB 19 - TWO COMPANIES (6 faults)
+================================================================
+HQ: STAFF 10.9.10.0/24, SALES 10.9.20.0/24, HSRP gateways .1. Branch: OFFICE 10.9.50.0/24, WAREHOUSE 10.9.52.0/24.
+
+FAULT 1: The LAN port of BR1 is shut down
+  Symptom : No branch PC gets an address.
+  Find it : BR1# show ip interface brief   -> G0/0 administratively down, so both subinterfaces are down too
+  Fix     : BR1
+              interface gigabitEthernet 0/0
+               no shutdown
+
+FAULT 2: The branch route on EDGE is too small
+  Symptom : BPC1 (OFFICE) works, BPC2 (WAREHOUSE) has an address but reaches nothing outside the branch.
+  Find it : EDGE# show ip route static   -> 10.9.50.0/23 covers only 10.9.50.0 and 10.9.51.0
+  Fix     : EDGE
+              ip route 10.9.52.0 255.255.255.0 10.9.3.2
+
+FAULT 3: DSW1 does not run OSPF on its uplink
+  Symptom : STAFF has no internet. DSW1 has no default route.
+  Find it : DSW1# show ip ospf neighbor   -> empty.  show ip protocols -> 10.9.1.0 is missing
+  Fix     : DSW1
+              router ospf 1
+               network 10.9.1.0 0.0.0.3 area 0
+
+FAULT 4: BPDU guard on an uplink of ASW1
+  Symptom : ASW1 G0/1 is err-disabled.
+  Find it : ASW1# show interfaces status   -> Gig0/1 err-disabled.  show running-config -> bpduguard enable
+  Why     : BPDU guard is for user ports. An uplink receives BPDUs all the time.
+  Fix     : ASW1
+              interface gigabitEthernet 0/1
+               spanning-tree bpduguard disable
+               shutdown
+               no shutdown
+
+FAULT 5: Wrong HSRP priority on DSW2
+  Symptom : Nobody is offline, but DSW1 is the active gateway for SALES instead of DSW2.
+  Find it : show standby brief on both   -> Vl20 priority is 90 on DSW1 and 80 on DSW2
+  Why     : The highest priority wins. DSW2 must be higher than 90. Preempt is already configured.
+  Fix     : DSW2
+              interface vlan 20
+               standby 20 priority 110
+
+FAULT 6: The NAT access list denies SALES
+  Symptom : SALES reaches the branch but not WEB.
+  Find it : EDGE# show access-lists   -> deny 10.9.20.0 0.0.0.255 comes first
+  Why     : "deny" in a NAT list means "do not translate". The ISP cannot route private addresses back.
+  Fix     : EDGE
+              no access-list 1
+              access-list 1 permit 10.9.0.0 0.0.255.255
+
+
+================================================================
+LAB 20 - FINAL EXAM (8 faults)
+================================================================
+STAFF 10.20.10.0/24, SALES 10.20.20.0/24, SERVERS 10.20.30.0/24 (SRV1 .10), branch 10.20.60.0/24, DHCP server EDGE 10.20.255.1.
+
+FAULT 1: The link CORE1-ASW3 never becomes a trunk
+  Symptom : SRV1 is unreachable.
+  Find it : CORE1# show interfaces trunk   -> F0/3 is missing. Both ends are "dynamic auto".
+  Fix     : CORE1
+              interface fastEthernet 0/3
+               switchport mode trunk
+
+FAULT 2: No DHCP relay for SALES
+  Symptom : PC2 and PC4 get no address.
+  Find it : show running-config on CORE1 and CORE2   -> Vlan10 has an ip helper-address, Vlan20 has none
+  Fix     : CORE1 and CORE2
+              interface vlan 20
+               ip helper-address 10.20.255.1
+
+FAULT 3: Different HSRP group numbers for VLAN 20
+  Symptom : CORE1 and CORE2 are both active for SALES.
+  Find it : show standby brief on both   -> group 20 on CORE1, group 120 on CORE2
+  Fix     : CORE2
+              interface vlan 20
+               no standby 120
+               standby 20 ip 10.20.20.1
+               standby 20 priority 110
+               standby 20 preempt
+
+FAULT 4: CORE2 has the same router ID as EDGE
+  Symptom : CORE2 has no OSPF neighbor and no default route, so SALES cannot leave the building.
+  Find it : show ip protocols on both   -> 1.1.1.1
+  Fix     : CORE2
+              router ospf 1
+               router-id 3.3.3.3
+            Then in privileged mode:  clear ip ospf process   (answer yes)
+
+FAULT 5: The access list on BR1 blocks OSPF
+  Symptom : The branch only reaches itself.
+  Find it : BR1# show ip ospf neighbor   -> empty.  show access-lists -> WAN_IN has no line for ospf
+  Fix     : BR1
+              ip access-list extended WAN_IN
+               permit ospf any any
+
+FAULT 6: Port security allows only one device behind the desk switch
+  Symptom : BPC1 and BPC2 are offline.
+  Find it : BSW1# show port-security   -> Fa0/10 maximum 1, violation.  The port is err-disabled.
+  Fix     : BSW1
+              interface fastEthernet 0/10
+               switchport port-security maximum 5
+               shutdown
+               no shutdown
+            (4 devices plus the MAC address of the desk switch itself.)
+
+FAULT 7: NAT without overload
+  Symptom : Internet works for one PC at a time.
+  Find it : EDGE# show ip nat translations, then show running-config -> no "overload"
+  Fix     : EDGE, first in privileged mode:  clear ip nat translation *
+              no ip nat inside source list 1 pool PUBLIC
+              ip nat inside source list 1 pool PUBLIC overload
+
+FAULT 8: The outside access list uses the private address of SRV1
+  Symptom : REMOTE cannot open http://203.0.113.5.
+  Find it : EDGE# show access-lists OUTSIDE_IN   -> host 10.20.30.10
+  Why     : The inbound ACL is checked before NAT, so it must use the public address.
+  Fix     : EDGE
+              ip access-list extended OUTSIDE_IN
+               no 20
+               20 permit tcp any host 203.0.113.5 eq 80
