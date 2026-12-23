@@ -54,7 +54,7 @@ Larger topologies and different fault types. Difficulty is rated separately in e
 
 VLANs and trunking, DTP, EtherChannel, spanning tree, inter-VLAN routing, static and floating static routes, OSPF, HSRP, DHCP and DHCP relay, NAT and PAT, access lists, port security, DHCP snooping and SSH access.
 
-## Solutions (spoilers)
+## Solutions
 
 Every fault is explained with its symptom, how to find it, why it breaks and the exact fix.
 
