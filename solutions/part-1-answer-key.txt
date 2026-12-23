@@ -1,398 +1,276 @@
-CCNA TROUBLESHOOTING LABS - ANSWER KEY
-======================================
-SPOILERS BELOW. Try each lab first, then check here.
-
-How to use this file
-- Every fault has: what you see, how to find it, why it breaks, and the fix.
-- Start every CLI fix with:  enable  ->  configure terminal
-- Save when done:            end  ->  copy running-config startup-config
-- To reset a lab, close it without saving and open it again.
-- After opening a lab, wait about a minute (or press Fast Forward) so STP, OSPF, HSRP and DHCP settle.
-
-
-================================================================
-LAB 01 - SMALL BRANCH OFFICE (3 faults)
-================================================================
-
-FAULT 1: PC2 has the wrong default gateway
-  Symptom : PC2 can ping PC1 but not SRV1 (10.10.10.10).
-  Find it : On PC2 run "ipconfig". The gateway is 192.168.10.254.
-  Why     : Local traffic does not need a gateway. Remote traffic is sent to .254, which does not exist.
-  Fix     : PC2 > Desktop > IP Configuration > Default Gateway = 192.168.10.1
-
-FAULT 2: PC3 has an IP address in the wrong subnet
-  Symptom : PC3 cannot ping anything.
-  Find it : On PC3 run "ipconfig". The address is 192.168.1.13 instead of 192.168.10.13 (typo).
-  Why     : PC3 thinks it is in 192.168.1.0/24, so even its own gateway looks remote and unreachable.
-  Fix     : PC3 > Desktop > IP Configuration > IPv4 Address = 192.168.10.13
-
-FAULT 3: The switch port of PC4 is shut down
-  Symptom : Red link on PC4. No connectivity at all.
-  Find it : SW1# show interfaces status   -> Fa0/4 is "disabled"
-  Fix     : SW1
-              interface fastEthernet 0/4
-               no shutdown
-
-VERIFY: every PC pings 192.168.10.1, 10.10.10.10 and the other PCs.
-
-
-================================================================
-LAB 02 - TWO FLOOR OFFICE, VLANs AND TRUNKING (3 faults)
-================================================================
-
-FAULT 1: Native VLAN mismatch on the trunk
-  Symptom : Console message "%CDP-4-NATIVE_VLAN_MISMATCH" (and possibly STP inconsistent port messages).
-  Find it : show interfaces trunk   on both switches. SW1 native = 99, SW2 native = 1.
-  Why     : Untagged frames leave one switch in VLAN 99 and arrive in VLAN 1 on the other.
-  Fix     : SW2
-              interface gigabitEthernet 0/1
-               switchport trunk native vlan 99
-
-FAULT 2: VLAN 20 is missing from the allowed list on SW1
-  Symptom : PC2 cannot reach PC4.
-  Find it : SW1# show interfaces trunk   -> "Vlans allowed on trunk" shows 10,99
-  Why     : A trunk only carries VLANs that are allowed on BOTH ends.
-  Fix     : SW1
-              interface gigabitEthernet 0/1
-               switchport trunk allowed vlan add 20
-            (Use "add". Without it you replace the whole list.)
-
-FAULT 3: PC3 is in the wrong access VLAN
-  Symptom : PC1 cannot reach PC3.
-  Find it : SW2# show vlan brief   -> Fa0/1 is in VLAN 11, not VLAN 10
-  Fix     : SW2
-              interface fastEthernet 0/1
-               switchport access vlan 10
-
-VERIFY: PC1 pings 192.168.10.13, PC2 pings 192.168.20.14. PC1 must NOT reach VLAN 20 (no router).
-
-
-================================================================
-LAB 03 - ROUTER ON A STICK WITH DHCP (3 faults)
-================================================================
-
-FAULT 1: The switch uplink to the router is an access port
-  Symptom : No PC in any VLAN gets a DHCP address (169.254.x.x).
-  Find it : SW1# show interfaces trunk   -> empty.   show interfaces g0/1 switchport -> static access
-  Why     : R1 uses 802.1Q tagged subinterfaces. An access port only carries one VLAN, untagged.
-  Fix     : SW1
-              interface gigabitEthernet 0/1
-               switchport mode trunk
-
-FAULT 2: Wrong VLAN tag on the SALES subinterface
-  Symptom : After fault 1 is fixed, STAFF and GUEST get addresses but SALES still does not.
-  Find it : R1# show running-config   -> G0/0.20 has "encapsulation dot1Q 200"
-  Why     : The subinterface number (.20) means nothing. The dot1Q number is what must match the VLAN.
-  Fix     : R1
-              interface gigabitEthernet 0/0.20
-               encapsulation dot1Q 20
-               ip address 192.168.20.1 255.255.255.0
-            (Re-enter the IP address, changing the encapsulation can remove it.)
-
-FAULT 3: Wrong default gateway in the STAFF DHCP pool
-  Symptom : PC1 and PC2 get an address but cannot leave VLAN 10.
-  Find it : ipconfig on PC1 -> gateway 192.168.10.100.
-            R1# show running-config -> pool STAFF has "default-router 192.168.10.100"
-  Fix     : R1
-              ip dhcp pool STAFF
-               default-router 192.168.10.1
-            Then renew on the PC:  ipconfig /renew
-
-VERIFY: all PCs have a lease, and PC1 can ping PC3 and PC5.
-
-
-================================================================
-LAB 04 - ETHERCHANNEL CAMPUS (3 faults)
-================================================================
-
-  Mode reminder:
-    LACP  : active + active = up,  active + passive = up,  passive + passive = DOWN
-    PAgP  : desirable + desirable = up,  desirable + auto = up,  auto + auto = DOWN
-    LACP with PAgP never works.  "on" only works with "on".
-    (Real switches keep passive + passive down. Packet Tracer brings it up anyway, so do not trust it on that one.)
-
-FAULT 1: Po1 mixes LACP and PAgP
-  Symptom : Po1 is down (SD) on DSW1 and ASW1.
-  Find it : show etherchannel summary on both ends. DSW1 says LACP, ASW1 says PAgP.
-  Fix     : ASW1 (DSW1 already runs LACP on every bundle)
-              interface range fastEthernet 0/23 - 24
-               no channel-group 1
-               channel-group 1 mode active
-            (Packet Tracer may keep showing "PAgP" in the Protocol column on ASW1 after the fix.
-             Check the (SU) and (P) flags instead, they are correct.)
-
-FAULT 2: One member of Po2 is in the wrong channel group on ASW2
-  Symptom : Po2 is up but only one link is bundled. DSW1 shows Fa0/3(P) and Fa0/4(I).
-  Find it : ASW2# show etherchannel summary   -> Fa0/24 sits alone in group 3, Fa0/23 is in group 2.
-  Why     : All links of one bundle must be in the same channel group on the same switch.
-  Fix     : ASW2
-              interface fastEthernet 0/24
-               no channel-group 3
-               channel-group 2 mode active
-            (An empty Po3 stays on ASW2. You can remove it with "no interface port-channel 3".)
-
-FAULT 3: VLAN 20 is not allowed on Po3
-  Symptom : Po3 is up (SU) and PC5 works, but PC6 (VLAN 20) reaches nobody.
-  Find it : ASW3# show interfaces trunk   -> Po3 allowed VLANs = 10
-  Fix     : ASW3
-              interface port-channel 3
-               switchport trunk allowed vlan add 20
-            (Change the port-channel, not one member. Members with different settings get suspended.)
-
-VERIFY: Po1, Po2 and Po3 are (SU) with two (P) members. PC2, PC4 and PC6 ping each other.
-
-
-================================================================
-LAB 05 - LAYER 3 SWITCH CORE (3 faults)
-================================================================
-
-FAULT 1: IP routing is disabled on MLS1
-  Symptom : PCs only reach their own VLAN. Nothing is routed.
-  Find it : MLS1# show ip route   -> "Default gateway is not set" instead of a routing table.
-            MLS1# show running-config   -> there is no "ip routing" line.
-  Why     : A Layer 3 switch does not route until "ip routing" is on, even if all SVIs are up.
-  Fix     : MLS1
-              ip routing
-            The default route is already in the config and appears in "show ip route" once routing is on.
-
-FAULT 2: The GUEST SVI is shut down
-  Symptom : PC3 cannot ping its gateway 192.168.30.1.
-  Find it : MLS1# show ip interface brief   -> Vlan30 administratively down
-  Fix     : MLS1
-              interface vlan 30
-               no shutdown
-
-FAULT 3: Typo in the return route on R1
-  Symptom : After fault 1 is fixed, PC1 reaches SRV1 but PC2 (SALES) does not.
-  Find it : R1# show ip route static   -> 192.168.200.0/24 instead of 192.168.20.0/24
-  Why     : The ping arrives at SRV1, but R1 has no route back to 192.168.20.0/24.
-  Fix     : R1
-              no ip route 192.168.200.0 255.255.255.0 10.0.0.1
-              ip route 192.168.20.0 255.255.255.0 10.0.0.1
-
-VERIFY: PC1, PC2 and PC3 all ping 172.16.0.10 and each other.
-
-
-================================================================
-LAB 06 - THREE SITE WAN, STATIC ROUTING (3 faults)
-================================================================
-
-FAULT 1: Wrong next hop on BR1 for the HQ LAN
-  Symptom : HQ and Branch 1 cannot talk in either direction.
-  Find it : BR1# show ip route   -> 192.168.1.0/24 is missing from the table.
-            BR1# show running-config   -> the route points to 10.0.21.1
-  Why     : 10.0.21.1 is not reachable, so the router never installs the route. It should be 10.0.12.1.
-  Fix     : BR1
-              no ip route 192.168.1.0 255.255.255.0 10.0.21.1
-              ip route 192.168.1.0 255.255.255.0 10.0.12.1
-
-FAULT 2: Wrong subnet mask in the HQ route to the BR2 LAN
-  Symptom : HQ can ping PC5 (192.168.3.10) but not PC6 (192.168.3.200).
-  Find it : HQ# show ip route   -> 192.168.3.0/25
-  Why     : /25 only covers .0 to .127. Host .200 does not match any route.
-  Fix     : HQ
-              no ip route 192.168.3.0 255.255.255.128 10.0.13.2
-              ip route 192.168.3.0 255.255.255.0 10.0.13.2
-
-FAULT 3: Wrong IP address on BR2 G0/2
-  Symptom : Branch 1 and Branch 2 cannot talk. BR1 cannot ping 10.0.23.2.
-  Find it : BR2# show ip interface brief   -> G0/2 = 10.0.23.6
-  Why     : With /30, 10.0.23.1 is in subnet 10.0.23.0 and 10.0.23.6 is in subnet 10.0.23.4. Different networks.
-  Fix     : BR2
-              interface gigabitEthernet 0/2
-               ip address 10.0.23.2 255.255.255.252
-
-VERIFY: every PC pings every other PC. "tracert" between branches uses the 10.0.23.0/30 link.
-
-
-================================================================
-LAB 07 - OSPF COMPANY (4 faults)
-================================================================
-
-  Two OSPF neighbors must match on: area, subnet and mask, hello and dead timers, authentication.
-  Router IDs must be different, and the interface must not be passive.
-
-FAULT 1: Hello and dead timer mismatch between R1 and R2
-  Symptom : R1 and R2 are not neighbors.
-  Find it : show ip ospf interface g0/1   on both. R1 = 10/40, R2 = 5/20.
-  Fix     : R2
-              interface gigabitEthernet 0/1
-               no ip ospf hello-interval
-               no ip ospf dead-interval
-
-FAULT 2: The LAN of R2 is not advertised (wrong wildcard mask)
-  Symptom : After fault 1 is fixed the neighbors are FULL, but nobody has a route to 192.168.2.0/24.
-  Find it : R2# show running-config   -> "network 192.168.2.0 0.0.0.0 area 0"
-  Why     : 0.0.0.0 matches only the exact address 192.168.2.0. The interface is 192.168.2.1, so it does not match.
-  Fix     : R2
-              router ospf 1
-               no network 192.168.2.0 0.0.0.0 area 0
-               network 192.168.2.0 0.0.0.255 area 0
-
-FAULT 3: Area mismatch between R1 and R3
-  Symptom : R1 and R3 are not neighbors.
-  Find it : R3# show ip protocols   -> 10.0.13.0 is in area 1. On R1 the same link is in area 0.
-  Fix     : R3
-              router ospf 1
-               no network 10.0.13.0 0.0.0.3 area 1
-               network 10.0.13.0 0.0.0.3 area 0
-
-FAULT 4: Passive interface on the link from R4 to R3
-  Symptom : R3 and R4 are not neighbors.
-  Find it : R4# show ip protocols   -> G0/1 is listed under Passive Interface(s)
-  Why     : Passive stops hello packets. Use it on LAN ports only, never toward another router.
-  Fix     : R4
-              router ospf 1
-               no passive-interface gigabitEthernet 0/1
-
-VERIFY: R1 has 2 FULL neighbors, R3 has 2, R2 and R4 have 1. PC2 pings PC4 (192.168.4.10).
-
-
-================================================================
-LAB 08 - INTERNET EDGE, NAT (4 faults)
-================================================================
-
-FAULT 1: The default route points to the wrong next hop
-  Symptom : Even EDGE itself cannot ping 198.51.100.10.
-  Find it : EDGE# show ip route   -> S* 0.0.0.0/0 via 203.0.113.6. The ISP is 203.0.113.1.
-  Fix     : EDGE
-              no ip route 0.0.0.0 0.0.0.0 203.0.113.6
-              ip route 0.0.0.0 0.0.0.0 203.0.113.1
-
-FAULT 2: "ip nat inside" is missing on the STAFF subinterface
-  Symptom : After fault 1 is fixed, PC1 and PC2 still have no internet.
-  Find it : EDGE# show ip nat statistics   -> only G0/0.20 is listed as inside
-  Why     : Traffic that does not enter through an inside interface is never translated.
-  Fix     : EDGE
-              interface gigabitEthernet 0/0.10
-               ip nat inside
-
-FAULT 3: The NAT access list has a typo for VLAN 20
-  Symptom : PC3 has no internet.
-  Find it : EDGE# show access-lists   -> 192.168.2.0 instead of 192.168.20.0
-  Fix     : EDGE
-              no access-list 1
-              access-list 1 permit 192.168.10.0 0.0.0.255
-              access-list 1 permit 192.168.20.0 0.0.0.255
-
-FAULT 4: The static NAT points to the wrong inside address
-  Symptom : REMOTE cannot reach 203.0.113.3.
-  Find it : EDGE# show ip nat translations   -> 203.0.113.3 maps to 192.168.20.100. INT-SRV is 192.168.20.10.
-  Fix     : EDGE
-              no ip nat inside source static 192.168.20.100 203.0.113.3
-              ip nat inside source static 192.168.20.10 203.0.113.3
-
-VERIFY: PC1, PC2, PC3 ping 198.51.100.10. REMOTE pings 203.0.113.3.
-
-
-================================================================
-LAB 09 - SECURED ACCESS LAYER (4 faults)
-================================================================
-
-FAULT 1: The uplink of SW2 is not trusted for DHCP snooping
-  Symptom : No PC gets a DHCP address.
-  Find it : SW2# show ip dhcp snooping   -> no trusted interface is listed
-  Why     : DHCP offers from the server are dropped on untrusted ports. The port toward the DHCP server must be trusted.
-  Fix     : SW2
-              interface gigabitEthernet 0/1
-               ip dhcp snooping trust
-
-FAULT 2: SW1 trusts the wrong port
-  Symptom : After fault 1 is fixed, there is still no DHCP address.
-  Find it : SW1# show ip dhcp snooping   -> G0/2 (toward the users) is trusted, G0/1 (toward R1) is not
-  Why     : Every snooping switch on the path must trust the port that leads TO the DHCP server.
-            Trusting the user side is also a security hole, a rogue DHCP server there would be accepted.
-  Fix     : SW1
-              interface gigabitEthernet 0/1
-               ip dhcp snooping trust
-              interface gigabitEthernet 0/2
-               no ip dhcp snooping trust
-
-  Note    : DAI on SW2 is configured correctly (G0/1 has "ip arp inspection trust"). Leave it as it is.
-
-FAULT 3: Port security on F0/3 has the wrong MAC address
-  Symptom : The port of PC3 goes err-disabled (violation mode shutdown).
-  Find it : SW2# show port-security interface f0/3   -> Secure-shutdown
-            SW2# show running-config   -> static MAC 0001.AAAA.BBBB, which is not PC3
-  Fix     : SW2
-              interface fastEthernet 0/3
-               no switchport port-security mac-address 0001.AAAA.BBBB
-               switchport port-security mac-address sticky
-               shutdown
-               no shutdown
-            (An err-disabled port stays down until shutdown + no shutdown.)
-
-FAULT 4: ACL entries are in the wrong order on R1
-  Symptom : http://192.168.20.10 does not open.
-  Find it : R1# show access-lists   -> line 10 denies all traffic to the server VLAN, line 20 permits TCP 80
-  Why     : ACLs are read top down and stop at the first match. The permit is never reached.
-  Fix     : R1
-              ip access-list extended USERS_IN
-               no 20
-               5 permit tcp 192.168.10.0 0.0.0.255 host 192.168.20.10 eq 80
-
-After the fixes run "ipconfig /renew" on each PC.
-VERIFY: PCs have a lease, ping 8.8.8.8, and open http://192.168.20.10. Ping to 192.168.20.10 must still fail (policy).
-
-
-================================================================
-LAB 10 - FULL ENTERPRISE (6 faults)
-================================================================
-
-  Work from the bottom up: Layer 2, then gateway and DHCP, then OSPF, then NAT and internet.
-
-FAULT 1: Po1 mixes PAgP and LACP
-  Symptom : Po1 is down (SD) on both distribution switches.
-  Find it : show etherchannel summary on both. DSW1 says PAgP, DSW2 says LACP. Both ends must use the same protocol, this fix uses PAgP.
-  Fix     : DSW2 (port by port, Packet Tracer refuses channel-group inside "interface range" on this switch)
-              interface gigabitEthernet 0/1
-               no channel-group 1
-              interface gigabitEthernet 0/2
-               no channel-group 1
-              interface gigabitEthernet 0/1
-               channel-group 1 mode desirable
-              interface gigabitEthernet 0/2
-               channel-group 1 mode desirable
-            (DSW2 may keep showing "LACP" in the Protocol column. Check the (SU) and (P) flags instead.)
-
-FAULT 2: Wrong DHCP relay address for VLAN 10 (on both DSW1 and DSW2)
-  Symptom : PC1 and PC3 (STAFF) get no address. SALES gets one.
-  Find it : show running-config, interface Vlan10   -> ip helper-address 10.255.255.10. The server is 10.255.255.1.
-  Fix     : DSW1 and DSW2
-              interface vlan 10
-               no ip helper-address 10.255.255.10
-               ip helper-address 10.255.255.1
-
-FAULT 3: Wrong HSRP virtual IP for VLAN 20 on DSW2
-  Symptom : PC2 and PC4 have an address but cannot ping their gateway 192.168.20.1.
-  Find it : show standby brief on both. DSW1 = 192.168.20.1, DSW2 = 192.168.20.254.
-  Why     : DSW2 is the active router for VLAN 20 and answers for .254, while the PCs use .1.
-  Fix     : DSW2
-              interface vlan 20
-               standby 20 ip 192.168.20.1
-            (Just overwrite it. "no standby 20 ip" also removes the priority and preempt of the group in Packet Tracer.)
-
-FAULT 4: All OSPF interfaces are passive on BR1
-  Symptom : The branch cannot reach HQ. EDGE does not see BR1 as a neighbor.
-  Find it : BR1# show ip protocols   -> S0/0/0 is passive ("passive-interface default" in the config)
-  Fix     : BR1
-              router ospf 1
-               no passive-interface serial 0/0/0
-
-FAULT 5: EDGE does not advertise the default route
-  Symptom : DSW1, DSW2 and BR1 have no 0.0.0.0/0 route.
-  Find it : DSW1# show ip route   -> no O*E2 0.0.0.0/0
-  Fix     : EDGE
-              router ospf 1
-               default-information originate
-
-FAULT 6: The internet interface of EDGE is NAT inside instead of outside
-  Symptom : After fault 5 is fixed, PCs still cannot reach WEB (198.51.100.10).
-  Find it : EDGE# show ip nat statistics   -> no outside interface
-  Fix     : EDGE
-              interface gigabitEthernet 0/2
-               no ip nat inside
-               ip nat outside
-
-After the fixes run "ipconfig /renew" on the HQ PCs.
-VERIFY: Po1 is (SU) with two (P). All HQ PCs have a lease. PC1, PC2 and BR-PC ping each other and 198.51.100.10.
+PART 1 ANSWERS (LABS 1 - 10)
+Spoilers, try the lab first.
+
+- wait a minute after opening the lab
+- after DHCP fixes do ipconfig /renew on the PCs
+
+
+LAB 01 - Small Branch Office
+----------------------------
+1) PC2 has the wrong gateway
+   check: ipconfig on PC2, gateway is .254
+   fix: change the gateway to 192.168.10.1
+
+2) PC3 has a wrong IP
+   check: ipconfig on PC3, its 192.168.1.13
+   fix: change it to 192.168.10.13
+
+3) PC4 port is shut down
+   check: show interfaces status on SW1
+   fix (SW1):
+     int f0/4
+     no shut
+
+
+LAB 02 - Two Floor Office VLANs
+-------------------------------
+1) Native VLAN mismatch, SW1 is 99 and SW2 is 1
+   check: show interfaces trunk on both
+   fix (SW2):
+     int g0/1
+     switchport trunk native vlan 99
+
+2) VLAN 20 not allowed on the trunk
+   check: show interfaces trunk on SW1
+   fix (SW1):
+     int g0/1
+     switchport trunk allowed vlan add 20
+   dont forget "add" or it replaces the whole list
+
+3) PC3 is in VLAN 11, should be 10
+   check: show vlan brief on SW2
+   fix (SW2):
+     int f0/1
+     switchport access vlan 10
+
+PC1 still cant ping VLAN 20 after this, thats normal, no router.
+
+
+LAB 03 - Router on a Stick with DHCP
+------------------------------------
+1) Port to the router is access, should be trunk
+   check: show interfaces trunk on SW1, its empty
+   fix (SW1):
+     int g0/1
+     switchport mode trunk
+
+2) Wrong VLAN tag on the SALES subinterface (200 instead of 20)
+   check: show run on R1
+   fix (R1):
+     int g0/0.20
+     encapsulation dot1Q 20
+     ip address 192.168.20.1 255.255.255.0
+   add the IP again because changing the tag can remove it
+
+3) STAFF pool gives the wrong gateway (.100)
+   check: ipconfig on PC1
+   fix (R1):
+     ip dhcp pool STAFF
+     default-router 192.168.10.1
+
+
+LAB 04 - EtherChannel Campus
+----------------------------
+1) Po1 is LACP on one side and PAgP on the other
+   check: show etherchannel summary on DSW1 and ASW1
+   fix (ASW1):
+     int range f0/23 - 24
+     no channel-group 1
+     channel-group 1 mode active
+   packet tracer may still show PAgP after, just look for SU and P
+
+2) F0/24 on ASW2 is in group 3, should be 2
+   check: show etherchannel summary on ASW2
+   fix (ASW2):
+     int f0/24
+     no channel-group 3
+     channel-group 2 mode active
+
+3) VLAN 20 not allowed on Po3
+   check: show interfaces trunk on ASW3
+   fix (ASW3):
+     int port-channel 3
+     switchport trunk allowed vlan add 20
+
+
+LAB 05 - Layer 3 Switch Core
+----------------------------
+1) ip routing is off on MLS1
+   check: show ip route on MLS1, no routes
+   fix (MLS1):
+     ip routing
+
+2) VLAN 30 SVI is shut down
+   check: show ip interface brief on MLS1
+   fix (MLS1):
+     int vlan 30
+     no shut
+
+3) Typo in the route back to SALES (200 instead of 20)
+   check: show ip route static on R1
+   fix (R1):
+     no ip route 192.168.200.0 255.255.255.0 10.0.0.1
+     ip route 192.168.20.0 255.255.255.0 10.0.0.1
+
+
+LAB 06 - Three Site WAN Static Routing
+--------------------------------------
+1) BR1 route to HQ has a wrong next hop
+   check: show ip route on BR1, 192.168.1.0 is missing
+   fix (BR1):
+     no ip route 192.168.1.0 255.255.255.0 10.0.21.1
+     ip route 192.168.1.0 255.255.255.0 10.0.12.1
+
+2) HQ route to BR2 is /25, should be /24
+   .10 works but .200 doesnt
+   check: show ip route on HQ
+   fix (HQ):
+     no ip route 192.168.3.0 255.255.255.128 10.0.13.2
+     ip route 192.168.3.0 255.255.255.0 10.0.13.2
+
+3) Wrong IP on BR2 G0/2 (.6 is a different subnet)
+   check: show ip interface brief on BR2
+   fix (BR2):
+     int g0/2
+     ip address 10.0.23.2 255.255.255.252
+
+
+LAB 07 - OSPF Company
+---------------------
+1) Hello/dead timers dont match, R1 is 10/40 and R2 is 5/20
+   check: show ip ospf interface g0/1 on both
+   fix (R2):
+     int g0/1
+     no ip ospf hello-interval
+     no ip ospf dead-interval
+
+2) Wrong wildcard on R2 so its LAN is not advertised
+   check: show run on R2
+   fix (R2):
+     router ospf 1
+     no network 192.168.2.0 0.0.0.0 area 0
+     network 192.168.2.0 0.0.0.255 area 0
+
+3) R3 has the link to R1 in area 1, should be area 0
+   check: show ip protocols on R3
+   fix (R3):
+     router ospf 1
+     no network 10.0.13.0 0.0.0.3 area 1
+     network 10.0.13.0 0.0.0.3 area 0
+
+4) R4 port to R3 is passive, so no hellos
+   check: show ip protocols on R4
+   fix (R4):
+     router ospf 1
+     no passive-interface g0/1
+
+
+LAB 08 - Internet Edge NAT
+--------------------------
+1) Default route has the wrong next hop (.6, ISP is .1)
+   check: show ip route on EDGE
+   fix (EDGE):
+     no ip route 0.0.0.0 0.0.0.0 203.0.113.6
+     ip route 0.0.0.0 0.0.0.0 203.0.113.1
+
+2) ip nat inside missing for STAFF
+   check: show ip nat statistics on EDGE
+   fix (EDGE):
+     int g0/0.10
+     ip nat inside
+
+3) Typo in the NAT ACL (192.168.2.0 instead of 20.0)
+   check: show access-lists on EDGE
+   fix (EDGE):
+     no access-list 1
+     access-list 1 permit 192.168.10.0 0.0.0.255
+     access-list 1 permit 192.168.20.0 0.0.0.255
+
+4) Static NAT points to .100, the server is .10
+   check: show ip nat translations on EDGE
+   fix (EDGE):
+     no ip nat inside source static 192.168.20.100 203.0.113.3
+     ip nat inside source static 192.168.20.10 203.0.113.3
+
+
+LAB 09 - Secured Access Layer
+-----------------------------
+1) SW2 uplink is not trusted, so DHCP offers get dropped
+   check: show ip dhcp snooping on SW2
+   fix (SW2):
+     int g0/1
+     ip dhcp snooping trust
+
+2) SW1 trusts the wrong port (user side, not the router side)
+   check: show ip dhcp snooping on SW1
+   fix (SW1):
+     int g0/1
+     ip dhcp snooping trust
+     int g0/2
+     no ip dhcp snooping trust
+
+3) Wrong MAC in port security on F0/3, port is err-disabled
+   check: show port-security interface f0/3 on SW2
+   fix (SW2):
+     int f0/3
+     no switchport port-security mac-address 0001.AAAA.BBBB
+     switchport port-security mac-address sticky
+     shut
+     no shut
+
+4) ACL order is wrong, the deny is before the permit
+   check: show access-lists on R1
+   fix (R1):
+     ip access-list extended USERS_IN
+     no 20
+     5 permit tcp 192.168.10.0 0.0.0.255 host 192.168.20.10 eq 80
+
+The website should open but ping to the server should still fail.
+
+
+LAB 10 - Full Enterprise
+------------------------
+1) Po1 is PAgP on DSW1 and LACP on DSW2
+   check: show etherchannel summary on both
+   fix (DSW2), do it port by port, range doesnt work here:
+     int g0/1
+     no channel-group 1
+     int g0/2
+     no channel-group 1
+     int g0/1
+     channel-group 1 mode desirable
+     int g0/2
+     channel-group 1 mode desirable
+   it may still show LACP after, just look for SU and P
+
+2) Wrong helper address for VLAN 10
+   check: show run on DSW1 and DSW2
+   fix (both):
+     int vlan 10
+     no ip helper-address 10.255.255.10
+     ip helper-address 10.255.255.1
+
+3) Wrong HSRP virtual IP for VLAN 20 on DSW2 (.254)
+   check: show standby brief on both
+   fix (DSW2):
+     int vlan 20
+     standby 20 ip 192.168.20.1
+
+4) BR1 WAN port is passive in OSPF
+   check: show ip protocols on BR1
+   fix (BR1):
+     router ospf 1
+     no passive-interface s0/0/0
+
+5) EDGE doesnt share the default route
+   check: show ip route on DSW1, no O*E2
+   fix (EDGE):
+     router ospf 1
+     default-information originate
+
+6) Internet port on EDGE is nat inside, should be outside
+   check: show ip nat statistics on EDGE
+   fix (EDGE):
+     int g0/2
+     no ip nat inside
+     ip nat outside

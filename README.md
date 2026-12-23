@@ -56,7 +56,7 @@ VLANs and trunking, DTP, EtherChannel, spanning tree, inter-VLAN routing, static
 
 ## Solutions
 
-Every fault is explained with its symptom, how to find it, why it breaks and the exact fix.
+Short notes for every fault: what is wrong, how to check it and the fix.
 
 - [Part 1 answer key](solutions/part-1-answer-key.txt)
 - [Part 1 design info](solutions/part-1-design-info.txt): intended addressing only, no answers
