@@ -17,12 +17,6 @@ Cisco Packet Tracer **9.0.1** or newer. Older versions may not open the files.
 3. Find and fix the faults. Change the configuration only: do not move cables or delete devices.
 4. Check your result against the goal, then compare with the answer key.
 
-Good to know:
-
-- Choose **No** when Packet Tracer asks to save, so the broken version stays intact.
-- After a DHCP fix, run `ipconfig /renew` on the PCs. Try it twice if the first attempt fails.
-- An err-disabled port needs `shutdown` and then `no shutdown`.
-- Some faults hide others, so a new symptom can appear after a correct fix.
 
 ## Part 1: easy to mid
 
